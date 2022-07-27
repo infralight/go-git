@@ -3,6 +3,7 @@ package git
 import (
 	"bytes"
 	"errors"
+	"github.com/infralight/go-git/v5/flycontext"
 	"io"
 	"os"
 	"path"
@@ -264,9 +265,9 @@ func diffTreeIsEquals(a, b noder.Hasher) bool {
 // directory given, adds the files and all his sub-directories recursively in
 // the worktree to the index. If any of the files is already staged in the index
 // no error is returned. When path is a file, the blob.Hash is returned.
-func (w *Worktree) Add(path string) (plumbing.Hash, error) {
+func (w *Worktree) Add(ctx *flycontext.Context, path string) (plumbing.Hash, error) {
 	// TODO(mcuadros): deprecate in favor of AddWithOption in v6.
-	return w.doAdd(path, make([]gitignore.Pattern, 0))
+	return w.doAdd(ctx, path, make([]gitignore.Pattern, 0))
 }
 
 func (w *Worktree) doAddDirectory(idx *index.Index, s Status, directory string, ignorePattern []gitignore.Pattern) (added bool, err error) {
@@ -317,13 +318,13 @@ func (w *Worktree) doAddDirectory(idx *index.Index, s Status, directory string, 
 // some options it can also be used to add content with only part of the changes
 // made to the working tree files applied, or remove paths that do not exist in
 // the working tree anymore.
-func (w *Worktree) AddWithOptions(opts *AddOptions) error {
+func (w *Worktree) AddWithOptions(ctx *flycontext.Context, opts *AddOptions) error {
 	if err := opts.Validate(w.r); err != nil {
 		return err
 	}
 
 	if opts.All {
-		_, err := w.doAdd(".", w.Excludes)
+		_, err := w.doAdd(ctx, ".", w.Excludes)
 		return err
 	}
 
@@ -331,18 +332,22 @@ func (w *Worktree) AddWithOptions(opts *AddOptions) error {
 		return w.AddGlob(opts.Glob)
 	}
 
-	_, err := w.Add(opts.Path)
+	_, err := w.Add(ctx, opts.Path)
 	return err
 }
 
-func (w *Worktree) doAdd(path string, ignorePattern []gitignore.Pattern) (plumbing.Hash, error) {
+func (w *Worktree) doAdd(ctx *flycontext.Context, path string, ignorePattern []gitignore.Pattern) (plumbing.Hash, error) {
+	ctx.Info().Annotate("path", path).Annotate("ignorePattern", ignorePattern).Msg("Fetching Status...")
 	s, err := w.Status()
 	if err != nil {
+		ctx.Info().Annotate("path", path).Annotate("err", err).Annotate("ignorePattern", ignorePattern).Msg("Fetching Status failed")
 		return plumbing.ZeroHash, err
 	}
 
 	idx, err := w.r.Storer.Index()
+	ctx.Info().Annotate("path", path).Annotate("err", err).Annotate("ignorePattern", ignorePattern).Msg("Getting storer index..")
 	if err != nil {
+		ctx.Info().Annotate("path", path).Annotate("err", err).Annotate("ignorePattern", ignorePattern).Msg("Getting storer index failed")
 		return plumbing.ZeroHash, err
 	}
 
@@ -351,16 +356,19 @@ func (w *Worktree) doAdd(path string, ignorePattern []gitignore.Pattern) (plumbi
 
 	fi, err := w.Filesystem.Lstat(path)
 	if err != nil || !fi.IsDir() {
+		ctx.Info().Annotate("path", path).Annotate("err", err).Annotate("ignorePattern", ignorePattern).Msg("Launching internal add file..")
 		added, h, err = w.doAddFile(idx, s, path, ignorePattern)
 	} else {
 		added, err = w.doAddDirectory(idx, s, path, ignorePattern)
 	}
 
 	if err != nil {
+		ctx.Info().Annotate("path", path).Annotate("err", err).Annotate("ignorePattern", ignorePattern).Msg("Internal git add file failed")
 		return h, err
 	}
 
 	if !added {
+		ctx.Info().Annotate("path", path).Annotate("err", err).Annotate("ignorePattern", ignorePattern).Msg("Internal git add didnt add file")
 		return h, nil
 	}
 
